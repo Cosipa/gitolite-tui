@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"unicode"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -714,6 +716,8 @@ func copyClipboard(value string) error {
 	candidates := []candidate{{name: "wl-copy"}, {name: "xclip", args: []string{"-selection", "clipboard"}}, {name: "xsel", args: []string{"--clipboard", "--input"}}}
 	if runtime.GOOS == "darwin" {
 		candidates = []candidate{{name: "pbcopy"}}
+	} else if runtime.GOOS == "windows" {
+		candidates = []candidate{{name: "clip.exe"}}
 	}
 	for _, item := range candidates {
 		path, err := exec.LookPath(item.name)
@@ -722,6 +726,15 @@ func copyClipboard(value string) error {
 		}
 		cmd := exec.Command(path, item.args...)
 		cmd.Stdin = strings.NewReader(value)
+		if runtime.GOOS == "windows" {
+			// A UTF-16LE BOM lets clip.exe preserve Unicode regardless of the
+			// console code page. Do not append a newline to the clone URL.
+			encoded := []byte{0xff, 0xfe}
+			for _, unit := range utf16.Encode([]rune(value)) {
+				encoded = append(encoded, byte(unit), byte(unit>>8))
+			}
+			cmd.Stdin = bytes.NewReader(encoded)
+		}
 		if output, err := cmd.CombinedOutput(); err != nil {
 			return fmt.Errorf("copy with %s: %w: %s", item.name, err, strings.TrimSpace(string(output)))
 		}
