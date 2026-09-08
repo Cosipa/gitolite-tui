@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -10,7 +9,6 @@ import (
 	"runtime"
 	"strings"
 	"unicode"
-	"unicode/utf16"
 	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -708,6 +706,10 @@ func (m Model) View() string {
 	return strings.Join(lines, "\n")
 }
 
+// Read UTF-8 directly from stdin so neither a BOM nor the console code page
+// changes the text. The value is data, never part of the PowerShell script.
+const windowsClipboardScript = "$ErrorActionPreference = 'Stop'; [Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false); Set-Clipboard -Value ([Console]::In.ReadToEnd())"
+
 func copyClipboard(value string) error {
 	type candidate struct {
 		name string
@@ -717,7 +719,7 @@ func copyClipboard(value string) error {
 	if runtime.GOOS == "darwin" {
 		candidates = []candidate{{name: "pbcopy"}}
 	} else if runtime.GOOS == "windows" {
-		candidates = []candidate{{name: "clip.exe"}}
+		candidates = []candidate{{name: "powershell.exe", args: []string{"-NoProfile", "-NonInteractive", "-Command", windowsClipboardScript}}}
 	}
 	for _, item := range candidates {
 		path, err := exec.LookPath(item.name)
@@ -726,15 +728,6 @@ func copyClipboard(value string) error {
 		}
 		cmd := exec.Command(path, item.args...)
 		cmd.Stdin = strings.NewReader(value)
-		if runtime.GOOS == "windows" {
-			// A UTF-16LE BOM lets clip.exe preserve Unicode regardless of the
-			// console code page. Do not append a newline to the clone URL.
-			encoded := []byte{0xff, 0xfe}
-			for _, unit := range utf16.Encode([]rune(value)) {
-				encoded = append(encoded, byte(unit), byte(unit>>8))
-			}
-			cmd.Stdin = bytes.NewReader(encoded)
-		}
 		if output, err := cmd.CombinedOutput(); err != nil {
 			return fmt.Errorf("copy with %s: %w: %s", item.name, err, strings.TrimSpace(string(output)))
 		}
