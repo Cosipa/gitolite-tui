@@ -93,10 +93,10 @@ func (m Model) details(split bool) (lines []string, commits int) {
 	if m.showTrash || !ok {
 		return nil, 0
 	}
-	lines = []string{"", "Clone: " + m.client.CloneURL(repo.Name)}
 	if split {
-		lines[0] = repo.Name
-		lines = append(lines, "")
+		lines = []string{repo.Name, "Clone: " + m.client.CloneURL(repo.Name), ""}
+	} else if repo.Wildcard || m.active == repo.Name {
+		lines = []string{""}
 	}
 	switch {
 	case repo.Wildcard:

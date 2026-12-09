@@ -145,6 +145,17 @@ func (s Store) TigCommand(repo string) (*exec.Cmd, error) {
 	return cmd, nil
 }
 
+func (s Store) SerieCommand(repo string) (*exec.Cmd, error) {
+	if !s.Exists(repo) {
+		return nil, errors.New("repository is not cached; press enter first")
+	}
+	if _, err := exec.LookPath("serie"); err != nil {
+		return nil, errors.New("serie is not installed or not in PATH")
+	}
+	cmd := exec.Command("serie")
+	cmd.Dir = s.Path(repo)
+	return cmd, nil
+}
 func parseLog(output []byte) []Commit {
 	records := bytes.Split(output, []byte{0x1e})
 	commits := make([]Commit, 0, len(records))

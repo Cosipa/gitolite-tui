@@ -31,6 +31,7 @@ var repoHelp = []shortcut{
 	{"r", "Refresh cached repository"},
 	{"R", "Reload repository list"},
 	{"t", "Open in tig"},
+	{"s", "Open in serie"},
 }
 
 var trashHelp = []shortcut{

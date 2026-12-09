@@ -64,37 +64,48 @@ func TestEnsureWithMissingRemoteDefaultBranch(t *testing.T) {
 	}
 }
 
-func TestTigCommandUsesCachedRepository(t *testing.T) {
-	bin := t.TempDir()
-	t.Setenv("PATH", bin)
-	tigName := "tig"
-	if runtime.GOOS == "windows" {
-		tigName += ".exe"
-		t.Setenv("PATHEXT", ".EXE")
-	}
-	// Only command construction is tested; the placeholder is never run.
-	if err := os.WriteFile(filepath.Join(bin, tigName), nil, 0o700); err != nil {
-		t.Fatal(err)
-	}
+func TestBrowserCommandUsesCachedRepository(t *testing.T) {
+	for _, browser := range []string{"tig", "serie"} {
+		t.Run(browser, func(t *testing.T) {
+			bin := t.TempDir()
+			t.Setenv("PATH", bin)
+			name := browser
+			if runtime.GOOS == "windows" {
+				name += ".exe"
+				t.Setenv("PATHEXT", ".EXE")
+			}
+			// Only command construction is tested; the placeholder is never run.
+			if err := os.WriteFile(filepath.Join(bin, name), nil, 0o700); err != nil {
+				t.Fatal(err)
+			}
 
-	store := Store{Root: filepath.Join(t.TempDir(), "repo cache")}
-	const repo = "team/project"
-	cache := store.Path(repo)
-	if err := os.MkdirAll(cache, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(cache, "HEAD"), []byte("ref: refs/heads/main\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+			store := Store{Root: filepath.Join(t.TempDir(), "repo cache")}
+			const repo = "team/project"
+			cache := store.Path(repo)
+			if err := os.MkdirAll(cache, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(cache, "HEAD"), []byte("ref: refs/heads/main\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
 
-	cmd, err := store.TigCommand(repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cmd.Dir != cache {
-		t.Errorf("working directory = %q, want %q", cmd.Dir, cache)
-	}
-	if got := cmd.Args[1:]; !slices.Equal(got, []string{"--all"}) {
-		t.Errorf("tig arguments = %q, want [--all]", got)
+			command := store.TigCommand
+			var wantArgs []string
+			if browser == "serie" {
+				command = store.SerieCommand
+			} else {
+				wantArgs = []string{"--all"}
+			}
+			cmd, err := command(repo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cmd.Dir != cache {
+				t.Errorf("working directory = %q, want %q", cmd.Dir, cache)
+			}
+			if got := cmd.Args[1:]; !slices.Equal(got, wantArgs) {
+				t.Errorf("%s arguments = %q, want %q", browser, got, wantArgs)
+			}
+		})
 	}
 }

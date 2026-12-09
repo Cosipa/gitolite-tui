@@ -21,6 +21,7 @@ func TestWildcardRuleDoesNotStartRepositoryCommands(t *testing.T) {
 		{name: "log", key: tea.KeyMsg{Type: tea.KeyEnter}},
 		{name: "refresh", key: tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}}},
 		{name: "tig", key: tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'t'}}},
+		{name: "serie", key: tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}}},
 		{name: "description", key: tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}}},
 	}
 

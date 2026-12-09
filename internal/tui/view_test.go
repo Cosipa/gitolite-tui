@@ -123,6 +123,32 @@ func TestSplitDividerJoinsBothRules(t *testing.T) {
 	}
 }
 
+func TestCloneURLOnlyAppearsInSidePane(t *testing.T) {
+	m := modelWithManyRepositories(3)
+	m.height = 24
+	for _, width := range []int{80, 120} {
+		m.width = width
+		for _, preview := range []bool{false, true} {
+			m.active = ""
+			if preview {
+				m.active = m.repos[0].Name
+				m.commits = []repository.Commit{{Hash: "abc123", Subject: "A change"}}
+			}
+			view := m.View()
+			assertViewFits(t, view, m.width, m.height)
+			if got, want := strings.Contains(view, "Clone: "), width >= splitWidth; got != want {
+				t.Fatalf("width %d, preview %v: clone URL visible = %v, want %v", width, preview, got, want)
+			}
+			if preview && !strings.Contains(view, "abc123") {
+				t.Fatal("commit preview should remain visible")
+			}
+			if width < splitWidth && !preview && len(m.layout().detail) != 0 {
+				t.Fatal("hidden clone URL should not reserve rows below the list")
+			}
+		}
+	}
+}
+
 func TestWideViewKeepsListHeightWithCommitPreview(t *testing.T) {
 	m := modelWithManyRepositories(100)
 	m.width, m.height = 120, 24

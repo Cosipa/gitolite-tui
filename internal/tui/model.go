@@ -98,6 +98,11 @@ type openTigMsg struct {
 	err error
 }
 
+type openSerieMsg struct {
+	cmd *exec.Cmd
+	err error
+}
+
 type cloneRequestMsg struct {
 	cmd         *exec.Cmd
 	destination string
@@ -226,6 +231,13 @@ func (m Model) prepareTigCmd(repo string) tea.Cmd {
 	return func() tea.Msg {
 		cmd, err := m.store.TigCommand(repo)
 		return openTigMsg{cmd: cmd, err: err}
+	}
+}
+
+func (m Model) prepareSerieCmd(repo string) tea.Cmd {
+	return func() tea.Msg {
+		cmd, err := m.store.SerieCommand(repo)
+		return openSerieMsg{cmd: cmd, err: err}
 	}
 }
 
@@ -449,6 +461,18 @@ func (m Model) update(message tea.Msg) (Model, tea.Cmd) {
 			}
 			return statusMsg{text: "Returned from tig"}
 		})
+	case openSerieMsg:
+		m.loading = false
+		if msg.err != nil {
+			m.err = msg.err
+			break
+		}
+		return m, tea.ExecProcess(msg.cmd, func(err error) tea.Msg {
+			if err != nil {
+				return statusMsg{err: fmt.Errorf("serie: %w", err)}
+			}
+			return statusMsg{text: "Returned from serie"}
+		})
 	case cloneRequestMsg:
 		if msg.err != nil {
 			m.loading = false
@@ -576,6 +600,16 @@ func (m Model) update(message tea.Msg) (Model, tea.Cmd) {
 			if repo, ok := m.selected(); ok {
 				m.loading, m.err, m.status = true, nil, "Cloning "+repo.Name+"…"
 				return m, m.cloneCmd(repo.Name)
+			}
+		case "s":
+			if repo, ok := m.selected(); ok {
+				if repo.Wildcard {
+					m.err = nil
+					m.status = "Wildcard repository rules cannot be opened with serie"
+					break
+				}
+				m.loading, m.err, m.status = true, nil, "Opening serie…"
+				return m, m.prepareSerieCmd(repo.Name)
 			}
 		case "t":
 			if repo, ok := m.selected(); ok {
