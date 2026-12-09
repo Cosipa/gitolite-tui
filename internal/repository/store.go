@@ -47,6 +47,19 @@ func (s Store) Exists(repo string) bool {
 
 func (s Store) Ensure(ctx context.Context, repo, cloneURL string) error {
 	if s.Exists(repo) {
+		// Older shallow clones can have no refs if the remote HEAD is invalid.
+		refs := exec.CommandContext(ctx, "git", "--git-dir", s.Path(repo), "for-each-ref", "--count=1", "--format=%(refname)")
+		output, err := refs.Output()
+		if err != nil {
+			var exitErr *exec.ExitError
+			if errors.As(err, &exitErr) {
+				return commandError("git inspect cache refs", err, exitErr.Stderr)
+			}
+			return fmt.Errorf("git inspect cache refs: %w", err)
+		}
+		if len(bytes.TrimSpace(output)) == 0 {
+			return s.Refresh(ctx, repo)
+		}
 		return nil
 	}
 	if err := os.MkdirAll(s.Root, 0o700); err != nil {
@@ -62,7 +75,7 @@ func (s Store) Ensure(ctx context.Context, repo, cloneURL string) error {
 		return fmt.Errorf("create temporary cache: %w", err)
 	}
 	defer os.RemoveAll(temporary)
-	cmd := exec.CommandContext(ctx, "git", "clone", "--bare", "--depth", strconv.Itoa(depth), cloneURL, temporary)
+	cmd := exec.CommandContext(ctx, "git", "clone", "--bare", "--no-single-branch", "--depth", strconv.Itoa(depth), cloneURL, temporary)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		return commandError("git clone cache", err, output)
 	}
@@ -88,19 +101,6 @@ func (s Store) Refresh(ctx context.Context, repo string) error {
 }
 
 func (s Store) Log(ctx context.Context, repo string) ([]Commit, error) {
-	refs := exec.CommandContext(ctx, "git", "--git-dir", s.Path(repo), "for-each-ref", "--count=1", "--format=%(refname)")
-	refOutput, err := refs.Output()
-	if err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
-			return nil, commandError("git inspect refs", err, exitErr.Stderr)
-		}
-		return nil, fmt.Errorf("git inspect refs: %w", err)
-	}
-	if len(bytes.TrimSpace(refOutput)) == 0 {
-		return []Commit{}, nil
-	}
-
 	limit := s.LogLimit
 	if limit <= 0 {
 		limit = 30
@@ -140,7 +140,9 @@ func (s Store) TigCommand(repo string) (*exec.Cmd, error) {
 	if _, err := exec.LookPath("tig"); err != nil {
 		return nil, errors.New("tig is not installed or not in PATH")
 	}
-	return exec.Command("tig", "--git-dir="+s.Path(repo), "--all"), nil
+	cmd := exec.Command("tig", "--all")
+	cmd.Dir = s.Path(repo)
+	return cmd, nil
 }
 
 func parseLog(output []byte) []Commit {

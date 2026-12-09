@@ -1,0 +1,100 @@
+package repository
+
+import (
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestEnsureWithMissingRemoteDefaultBranch(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	git := func(t *testing.T, args ...string) {
+		t.Helper()
+		if out, err := exec.CommandContext(t.Context(), "git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+
+	dir := t.TempDir()
+	remote := filepath.Join(dir, "remote.git")
+	work := filepath.Join(dir, "work")
+	git(t, "init", "--bare", "--initial-branch=missing", remote)
+	git(t, "init", "--initial-branch=main", work)
+	git(t, "-C", work, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+		"commit", "--allow-empty", "-m", "first commit")
+	git(t, "-C", work, "push", remote, "main")
+
+	// Use a file URL so git honors --depth instead of optimizing a local clone.
+	path := filepath.ToSlash(remote)
+	if !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	cloneURL := (&url.URL{Scheme: "file", Path: path}).String()
+	for _, name := range []string{"fresh", "existing empty cache"} {
+		t.Run(name, func(t *testing.T) {
+			store := Store{Root: t.TempDir(), Depth: 1}
+			const repo = "team/project"
+			if name == "existing empty cache" {
+				git(t, "clone", "--bare", "--depth", "1", cloneURL, store.Path(repo))
+				commits, err := store.Log(t.Context(), repo)
+				if err != nil || len(commits) != 0 {
+					t.Fatalf("legacy clone: want no commits, got %v, %v", commits, err)
+				}
+			}
+			if err := store.Ensure(t.Context(), repo, cloneURL); err != nil {
+				t.Fatal(err)
+			}
+			commits, err := store.Log(t.Context(), repo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(commits) != 1 || commits[0].Subject != "first commit" {
+				t.Fatalf("want the commit on main, got %+v", commits)
+			}
+		})
+	}
+}
+
+func TestTigCommandUsesCachedRepository(t *testing.T) {
+	bin := t.TempDir()
+	t.Setenv("PATH", bin)
+	tigName := "tig"
+	if runtime.GOOS == "windows" {
+		tigName += ".exe"
+		t.Setenv("PATHEXT", ".EXE")
+	}
+	// Only command construction is tested; the placeholder is never run.
+	if err := os.WriteFile(filepath.Join(bin, tigName), nil, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	store := Store{Root: filepath.Join(t.TempDir(), "repo cache")}
+	const repo = "team/project"
+	cache := store.Path(repo)
+	if err := os.MkdirAll(cache, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cache, "HEAD"), []byte("ref: refs/heads/main\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd, err := store.TigCommand(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cmd.Dir != cache {
+		t.Errorf("working directory = %q, want %q", cmd.Dir, cache)
+	}
+	if got := cmd.Args[1:]; !slices.Equal(got, []string{"--all"}) {
+		t.Errorf("tig arguments = %q, want [--all]", got)
+	}
+}
