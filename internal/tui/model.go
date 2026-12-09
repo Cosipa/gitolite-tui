@@ -8,11 +8,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/gucheng01/gitolite-tui/internal/gitolite"
 	"github.com/gucheng01/gitolite-tui/internal/repository"
@@ -22,24 +20,36 @@ type Model struct {
 	client gitolite.Client
 	store  repository.Store
 
-	repos       []gitolite.Repository
-	filtered    []int
-	cursor      int
-	query       string
-	search      bool
-	commits     []repository.Commit
-	active      string
-	status      string
-	err         error
-	loading     bool
-	width       int
-	height      int
-	trash       []string
-	trashCursor int
-	showTrash   bool
-	prompt      promptKind
-	input       string
-	target      string
+	repos          []gitolite.Repository
+	repoRows       []repoTreeRow
+	foldedFolders  map[string]bool
+	foldedInSearch map[string]bool
+	cursor         int
+	query          string
+	search         bool
+	commits        []repository.Commit
+	active         string
+	pendingLog     string
+	logRequest     uint64
+	status         string
+	err            error
+	footerRevision uint64
+	loading        bool
+	width          int
+	height         int
+	trash          []string
+	trashCursor    int
+	repoOffset     int
+	trashOffset    int
+	pendingG       bool
+	showTrash      bool
+	showHelp       bool
+	helpOffset     int
+	prompt         promptKind
+	input          string
+	inputCursor    int // Byte offset in the description draft.
+	target         string
+	description    descriptionPreview
 }
 
 type promptKind int
@@ -64,12 +74,6 @@ type trashMsg struct {
 	err     error
 }
 
-type descriptionMsg struct {
-	repo        string
-	description string
-	err         error
-}
-
 type operationMsg struct {
 	action string
 	target string
@@ -77,6 +81,7 @@ type operationMsg struct {
 }
 
 type logMsg struct {
+	request uint64
 	repo    string
 	commits []repository.Commit
 	err     error
@@ -132,20 +137,6 @@ func (m Model) createRepoCmd(repo string) tea.Cmd {
 	}
 }
 
-func (m Model) loadDescriptionCmd(repo string) tea.Cmd {
-	return func() tea.Msg {
-		description, err := m.client.Description(context.Background(), repo)
-		return descriptionMsg{repo: repo, description: description, err: err}
-	}
-}
-
-func (m Model) setDescriptionCmd(repo, description string) tea.Cmd {
-	return func() tea.Msg {
-		err := m.client.SetDescription(context.Background(), repo, description)
-		return operationMsg{action: "describe", target: repo, err: err}
-	}
-}
-
 func (m Model) trashRepoCmd(repo string) tea.Cmd {
 	return func() tea.Msg {
 		err := m.client.Trash(context.Background(), repo)
@@ -161,10 +152,14 @@ func (m Model) restoreRepoCmd(trashID string) tea.Cmd {
 }
 
 func (m Model) selected() (gitolite.Repository, bool) {
-	if m.cursor < 0 || m.cursor >= len(m.filtered) {
+	if m.cursor < 0 || m.cursor >= len(m.repoRows) {
 		return gitolite.Repository{}, false
 	}
-	return m.repos[m.filtered[m.cursor]], true
+	index := m.repoRows[m.cursor].repoIndex
+	if index < 0 {
+		return gitolite.Repository{}, false
+	}
+	return m.repos[index], true
 }
 
 func (m Model) selectedTrash() (string, bool) {
@@ -176,38 +171,30 @@ func (m Model) selectedTrash() (string, bool) {
 
 func (m *Model) closePrompt() {
 	m.prompt = promptNone
-	m.input = ""
+	m.input, m.inputCursor = "", 0
 	m.target = ""
 }
 
-func (m *Model) applyFilter() {
-	m.filtered = m.filtered[:0]
-	needle := strings.ToLower(strings.TrimSpace(m.query))
-	for i, repo := range m.repos {
-		if needle == "" || strings.Contains(strings.ToLower(repo.Name), needle) {
-			m.filtered = append(m.filtered, i)
-		}
-	}
-	if m.cursor >= len(m.filtered) {
-		m.cursor = max(0, len(m.filtered)-1)
-	}
+func (m *Model) closeLogPreview() {
+	m.active, m.commits, m.pendingLog = "", nil, ""
 }
 
-func (m Model) loadLogCmd(repo string, refresh bool) tea.Cmd {
-	return func() tea.Msg {
-		url := m.client.CloneURL(repo)
-		if err := m.store.Ensure(context.Background(), repo, url); err != nil {
-			return logMsg{repo: repo, err: err}
-		}
-		status := "Loaded cached repository"
-		if refresh {
-			if err := m.store.Refresh(context.Background(), repo); err != nil {
-				return logMsg{repo: repo, err: err}
+func (m Model) requestLog(repo string, refresh bool) (Model, tea.Cmd) {
+	m.logRequest++
+	m.pendingLog = repo
+	return m, func() tea.Msg {
+		ctx := context.Background()
+		status := "Loaded repository history"
+		if refresh && m.store.Exists(repo) {
+			if err := m.store.Refresh(ctx, repo); err != nil {
+				return logMsg{request: m.logRequest, repo: repo, err: err}
 			}
-			status = "Refreshed cached repository"
+			status = "Refreshed repository history"
+		} else if err := m.store.Ensure(ctx, repo, m.client.CloneURL(repo)); err != nil {
+			return logMsg{request: m.logRequest, repo: repo, err: err}
 		}
-		commits, err := m.store.Log(context.Background(), repo)
-		return logMsg{repo: repo, commits: commits, err: err, status: status}
+		commits, err := m.store.Log(ctx, repo)
+		return logMsg{request: m.logRequest, repo: repo, commits: commits, err: err, status: status}
 	}
 }
 
@@ -242,7 +229,19 @@ func (m Model) prepareTigCmd(repo string) tea.Cmd {
 	}
 }
 
-func (m Model) updatePrompt(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m Model) updatePrompt(msg tea.KeyMsg) (Model, tea.Cmd) {
+	if m.prompt == promptDescription {
+		if m.description.saving && msg.Type != tea.KeyCtrlC {
+			return m, nil
+		}
+		switch msg.Type {
+		case tea.KeyCtrlC, tea.KeyEnter, tea.KeyEsc:
+			// Handled by the shared prompt controls below.
+		default:
+			m.editDescriptionInput(msg)
+			return m, nil
+		}
+	}
 	switch msg.Type {
 	case tea.KeyCtrlC:
 		return m, tea.Quit
@@ -262,11 +261,6 @@ func (m Model) updatePrompt(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.input += string(msg.Runes)
 		}
 		return m, nil
-	case tea.KeySpace:
-		if m.prompt == promptDescription {
-			m.input += " "
-		}
-		return m, nil
 	case tea.KeyEnter:
 		switch m.prompt {
 		case promptCreate:
@@ -279,15 +273,14 @@ func (m Model) updatePrompt(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.loading, m.err, m.status = true, nil, "Creating "+repo+"…"
 			return m, m.createRepoCmd(repo)
 		case promptDescription:
-			description := strings.TrimSpace(m.input)
+			description := strings.Join(strings.Fields(m.input), " ")
 			if description == "" {
 				m.err = errors.New("description cannot be empty")
 				return m, nil
 			}
-			repo := m.target
-			m.closePrompt()
-			m.loading, m.err, m.status = true, nil, "Updating description for "+repo+"…"
-			return m, m.setDescriptionCmd(repo, description)
+			m.description.saving = true
+			m.err, m.status = nil, "Updating description for "+m.target+"…"
+			return m, m.setDescriptionCmd(m.target, description)
 		case promptTrash:
 			if strings.TrimSpace(m.input) != m.target {
 				m.err = errors.New("repository name does not match")
@@ -307,30 +300,18 @@ func (m Model) updatePrompt(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m Model) updateTrash(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	switch msg.String() {
+func (m Model) updateTrash(msg tea.KeyMsg) (Model, tea.Cmd) {
+	key := msg.String()
+	if m.moveSelection(key) {
+		return m, nil
+	}
+	switch key {
 	case "ctrl+c", "q":
 		return m, tea.Quit
 	case "esc", "T":
 		m.showTrash = false
 		m.loading, m.err, m.status = true, nil, "Reloading repository list…"
 		return m, m.loadReposCmd()
-	case "up", "k":
-		if m.trashCursor > 0 {
-			m.trashCursor--
-		}
-	case "down", "j":
-		if m.trashCursor+1 < len(m.trash) {
-			m.trashCursor++
-		}
-	case "pgup":
-		m.trashCursor = max(0, m.trashCursor-max(1, m.layout().listRows))
-	case "pgdown":
-		m.trashCursor = min(max(0, len(m.trash)-1), m.trashCursor+max(1, m.layout().listRows))
-	case "home":
-		m.trashCursor = 0
-	case "end":
-		m.trashCursor = max(0, len(m.trash)-1)
 	case "R":
 		m.loading, m.err, m.status = true, nil, "Reloading trash…"
 		return m, m.loadTrashCmd("")
@@ -346,6 +327,27 @@ func (m Model) updateTrash(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
+	if expired, ok := message.(footerExpiredMsg); ok {
+		if uint64(expired) == m.footerRevision && !m.footerPinned() {
+			m.status, m.err = "", nil
+		}
+		return m, nil
+	}
+	previous := m.footerState()
+	m, cmd := m.update(message)
+	if m.description.open && !m.descriptionVisible() {
+		m.description.open = false
+	}
+	repo, _ := m.selected()
+	if m.showTrash || (m.active != "" && m.active != repo.Name) || (m.pendingLog != "" && m.pendingLog != repo.Name) {
+		m.closeLogPreview()
+	}
+	m.syncViewport()
+	cmd = m.scheduleFooterExpiry(message, previous, cmd)
+	return m, cmd
+}
+
+func (m Model) update(message tea.Msg) (Model, tea.Cmd) {
 	switch msg := message.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
@@ -353,12 +355,17 @@ func (m Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		m.loading = false
 		m.err = msg.err
 		if msg.err == nil {
-			m.repos = msg.repos
+			m.repos = make([]gitolite.Repository, 0, len(msg.repos))
+			for _, repo := range msg.repos {
+				if !repo.Wildcard && !strings.EqualFold(repo.Access, "rule") {
+					m.repos = append(m.repos, repo)
+				}
+			}
 			m.applyFilter()
 			if msg.status != "" {
 				m.status = msg.status
 			} else {
-				m.status = fmt.Sprintf("Found %d repositories", len(msg.repos))
+				m.status = fmt.Sprintf("Found %d repositories", len(m.repos))
 			}
 		}
 	case trashMsg:
@@ -376,13 +383,20 @@ func (m Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 	case descriptionMsg:
-		m.loading = false
+		if msg.request == m.description.request && m.description.loading {
+			m.description.loading = false
+			m.description.text, m.description.err = msg.text, msg.err
+		}
+	case descriptionSavedMsg:
+		if msg.request != m.description.request || !m.description.saving {
+			break
+		}
+		m.description.saving = false
 		m.err = msg.err
 		if msg.err == nil {
-			m.prompt = promptDescription
-			m.input = msg.description
-			m.target = msg.repo
-			m.status = "Editing description for " + msg.repo
+			m.description.text = msg.text
+			m.closePrompt()
+			m.status = "Updated description for " + msg.repo
 		}
 	case operationMsg:
 		m.loading = false
@@ -396,21 +410,26 @@ func (m Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.loadReposWithStatusCmd("Created " + msg.target)
 		case "trash":
 			m.loading = true
-			m.active, m.commits = "", nil
+			m.closeLogPreview()
 			return m, m.loadReposWithStatusCmd("Moved " + msg.target + " to trash")
 		case "restore":
 			m.loading = true
 			return m, m.loadTrashCmd("Restored " + msg.target)
-		case "describe":
-			m.status = "Updated description for " + msg.target
 		}
 	case logMsg:
-		m.loading = false
+		if m.pendingLog == "" || m.pendingLog != msg.repo || m.logRequest != msg.request {
+			break
+		}
+		m.pendingLog = ""
 		m.err = msg.err
 		if msg.err == nil {
 			m.active = msg.repo
 			m.commits = msg.commits
-			m.status = fmt.Sprintf("%s; %d commits shown", msg.status, len(msg.commits))
+			if len(msg.commits) == 0 {
+				m.status = "No commits found. Press r to check again."
+			} else {
+				m.status = fmt.Sprintf("%s; %d commits shown", msg.status, len(msg.commits))
+			}
 		}
 	case statusMsg:
 		m.loading = false
@@ -443,34 +462,48 @@ func (m Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 			return statusMsg{text: "Cloned to " + msg.destination}
 		})
 	case tea.KeyMsg:
+		if m.showHelp {
+			return m.updateHelp(msg)
+		}
 		if m.prompt != promptNone {
 			return m.updatePrompt(msg)
+		}
+		key := msg.String()
+		if key == "?" && !m.search {
+			m.pendingG = false
+			m.showHelp, m.helpOffset = true, 0
+			return m, nil
 		}
 		if m.showTrash {
 			return m.updateTrash(msg)
 		}
 		if m.search {
 			switch msg.Type {
-			case tea.KeyEsc, tea.KeyEnter:
+			case tea.KeyEnter:
 				m.search = false
 			case tea.KeyBackspace, tea.KeyDelete:
 				if m.query != "" {
 					_, size := utf8.DecodeLastRuneInString(m.query)
 					m.query = m.query[:len(m.query)-size]
-					m.cursor = 0
-					m.applyFilter()
+					m.applySearch()
 				}
+			case tea.KeyCtrlU, tea.KeyEsc:
+				m.search = msg.Type != tea.KeyEsc
+				m.query = ""
+				m.applySearch()
 			case tea.KeyRunes:
 				m.query += string(msg.Runes)
-				m.cursor = 0
-				m.applyFilter()
+				m.applySearch()
 			case tea.KeyCtrlC:
 				return m, tea.Quit
 			}
 			return m, nil
 		}
 
-		switch msg.String() {
+		if m.moveSelection(key) {
+			return m, nil
+		}
+		switch key {
 		case "ctrl+c", "q":
 			return m, tea.Quit
 		case "n":
@@ -478,8 +511,9 @@ func (m Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 			m.input, m.target, m.err = "", "", nil
 			m.status = "Enter a wildcard repository name"
 		case "T":
+			m.description.open = false
 			m.showTrash = true
-			m.trashCursor = 0
+			m.trashCursor, m.trashOffset = 0, 0
 			m.loading, m.err, m.status = true, nil, "Loading trash…"
 			return m, m.loadTrashCmd("")
 		case "d":
@@ -494,44 +528,31 @@ func (m Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 				m.status = "Type the full repository name to confirm"
 			}
 		case "e":
-			if repo, ok := m.selected(); ok {
-				if repo.Wildcard {
-					m.err = nil
-					m.status = "Wildcard repository rules do not have descriptions"
-					break
-				}
-				m.loading, m.err, m.status = true, nil, "Loading description for "+repo.Name+"…"
-				return m, m.loadDescriptionCmd(repo.Name)
-			}
+			return m.openOrEditDescription()
 		case "/":
+			m.description.open = false
 			m.search = true
-		case "up", "k":
-			if m.cursor > 0 {
-				m.cursor--
-			}
-		case "down", "j":
-			if m.cursor+1 < len(m.filtered) {
-				m.cursor++
-			}
-		case "pgup":
-			m.cursor = max(0, m.cursor-max(1, m.layout().listRows))
-		case "pgdown":
-			m.cursor = min(max(0, len(m.filtered)-1), m.cursor+max(1, m.layout().listRows))
-		case "home":
-			m.cursor = 0
-		case "end":
-			m.cursor = max(0, len(m.filtered)-1)
 		case "esc":
-			m.active, m.commits = "", nil
+			if m.query != "" {
+				m.query = ""
+				m.applySearch()
+			} else if m.description.open {
+				m.description.open = false
+			} else {
+				m.closeLogPreview()
+			}
 		case "enter":
+			if m.toggleFolder() {
+				break
+			}
 			if repo, ok := m.selected(); ok {
 				if repo.Wildcard {
 					m.err, m.active, m.commits = nil, "", nil
 					m.status = "Wildcard repository rules do not have commit logs"
 					break
 				}
-				m.loading, m.err, m.status = true, nil, "Caching and loading "+repo.Name+"…"
-				return m, m.loadLogCmd(repo.Name, false)
+				m.err, m.status = nil, "Caching and loading "+repo.Name+"…"
+				return m.requestLog(repo.Name, false)
 			}
 		case "r":
 			if repo, ok := m.selected(); ok {
@@ -540,10 +561,11 @@ func (m Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 					m.status = "Wildcard repository rules cannot be refreshed"
 					break
 				}
-				m.loading, m.err, m.status = true, nil, "Refreshing "+repo.Name+"…"
-				return m, m.loadLogCmd(repo.Name, true)
+				m.err, m.status = nil, "Refreshing "+repo.Name+"…"
+				return m.requestLog(repo.Name, true)
 			}
 		case "R":
+			m.description = descriptionPreview{request: m.description.request + 1}
 			m.loading, m.err, m.status = true, nil, "Reloading repository list…"
 			return m, m.loadReposCmd()
 		case "c":
@@ -570,142 +592,6 @@ func (m Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m Model) promptLines(width int) []string {
-	switch m.prompt {
-	case promptCreate:
-		return []string{"", "Create wildcard repository", inputLine("Repository: "+m.input, width), "enter create  esc cancel"}
-	case promptDescription:
-		return []string{"", "Edit description — " + m.target, inputLine("Description: "+m.input, width), "enter save  esc cancel"}
-	case promptTrash:
-		return []string{"", "Move " + m.target + " to trash?", inputLine("Type the full repository name: "+m.input, width), "enter trash  esc cancel"}
-	case promptRestore:
-		return []string{"", "Restore " + m.target + "?", "enter restore  esc cancel"}
-	}
-	return nil
-}
-
-func inputLine(value string, width int) string {
-	value = singleLine(value) + "█"
-	if cells := ansi.StringWidth(value); cells > width {
-		return "…" + ansi.Cut(value, cells-width+1, cells)
-	}
-	return value
-}
-
-type viewLayout struct {
-	width, height          int
-	header, detail, footer []string
-	listRows, commitRows   int
-}
-
-func (m Model) layout() viewLayout {
-	l := viewLayout{width: m.width, height: m.height}
-	if l.width <= 0 {
-		l.width = 80
-	}
-	if l.height <= 0 {
-		l.height = 24
-	}
-	l.header = []string{fmt.Sprintf("gitolite-tui  %s@%s", m.client.User, m.client.Host)}
-	help := []string{"↑/↓ select", "pgup/pgdown page", "home/end jump"}
-	if m.showTrash {
-		l.header = append(l.header, "Trash")
-		help = append(help, "enter/r restore", "R reload", "T/esc repositories", "q quit")
-	} else {
-		search := "Search: " + m.query + "  (press / to edit)"
-		if m.search {
-			search = inputLine("Search: "+m.query, l.width)
-		}
-		l.header = append(l.header, search)
-		help = append(help, "enter log", "esc hide log", "n new", "e desc", "d trash", "T trash-bin", "/ search",
-			"c copy", "l clone", "r refresh", "R reload", "t tig", "q quit")
-		if repo, ok := m.selected(); ok {
-			l.detail = []string{"", "Clone: " + m.client.CloneURL(repo.Name)}
-			if repo.Wildcard {
-				l.detail = append(l.detail, "This is a wildcard rule; log, refresh, and tig are unavailable.")
-			}
-			if m.active == repo.Name {
-				l.detail = append(l.detail, "Recent commits — "+m.active)
-				l.commitRows = len(m.commits)
-			}
-		}
-	}
-	l.header = append(l.header, strings.Repeat("─", l.width))
-	l.footer = m.promptLines(l.width)
-	status := m.status
-	if m.err != nil {
-		status = fmt.Sprintf("Error: %v", m.err)
-	}
-	l.footer = append(l.footer, "", status)
-	line := ""
-	for _, binding := range help {
-		if line != "" && ansi.StringWidth(line)+2+ansi.StringWidth(binding) > l.width {
-			l.footer = append(l.footer, line)
-			line = ""
-		}
-		if line != "" {
-			line += "  "
-		}
-		line += binding
-	}
-	l.footer = append(l.footer, line)
-	available := max(0, l.height-len(l.header)-len(l.detail)-len(l.footer))
-	l.commitRows = min(l.commitRows, available/3)
-	l.listRows = available - l.commitRows
-	return l
-}
-
-func (m Model) View() string {
-	l := m.layout()
-	if l.listRows == 0 || l.width < 20 {
-		lines := []string{"Terminal too small; enlarge to continue.", "ctrl+c quit"}
-		for i := range lines {
-			lines[i] = truncate(lines[i], l.width)
-		}
-		return strings.Join(lines[:min(len(lines), l.height)], "\n")
-	}
-
-	lines := l.header
-	count, cursor := len(m.filtered), m.cursor
-	if m.showTrash {
-		count, cursor = len(m.trash), m.trashCursor
-	}
-	start := min(max(0, cursor-l.listRows+1), max(0, count-l.listRows))
-	for row := start; row < start+l.listRows; row++ {
-		line := ""
-		if row < count {
-			marker := "  "
-			if row == cursor {
-				marker = "> "
-			}
-			if m.showTrash {
-				line = marker + m.trash[row]
-			} else {
-				repo := m.repos[m.filtered[row]]
-				line = fmt.Sprintf("%s%-6s %s", marker, repo.Access, repo.Name)
-				if repo.Wildcard {
-					line += "  [wildcard]"
-				}
-			}
-		} else if count == 0 && row == 0 && !m.loading {
-			line = "  No repositories found"
-			if m.showTrash {
-				line = "  Trash is empty"
-			}
-		}
-		lines = append(lines, line)
-	}
-	lines = append(lines, l.detail...)
-	for _, commit := range m.commits[:l.commitRows] {
-		lines = append(lines, fmt.Sprintf("%s %s %-14s %s", commit.Hash, commit.Date, commit.Author, commit.Subject))
-	}
-	lines = append(lines, l.footer...)
-	for i := range lines {
-		lines[i] = truncate(lines[i], l.width)
-	}
-	return strings.Join(lines, "\n")
-}
-
 // Read UTF-8 directly from stdin so neither a BOM nor the console code page
 // changes the text. The value is data, never part of the PowerShell script.
 const windowsClipboardScript = "$ErrorActionPreference = 'Stop'; [Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false); Set-Clipboard -Value ([Console]::In.ReadToEnd())"
@@ -716,9 +602,10 @@ func copyClipboard(value string) error {
 		args []string
 	}
 	candidates := []candidate{{name: "wl-copy"}, {name: "xclip", args: []string{"-selection", "clipboard"}}, {name: "xsel", args: []string{"--clipboard", "--input"}}}
-	if runtime.GOOS == "darwin" {
+	switch runtime.GOOS {
+	case "darwin":
 		candidates = []candidate{{name: "pbcopy"}}
-	} else if runtime.GOOS == "windows" {
+	case "windows":
 		candidates = []candidate{{name: "powershell.exe", args: []string{"-NoProfile", "-NonInteractive", "-Command", windowsClipboardScript}}}
 	}
 	for _, item := range candidates {
@@ -734,20 +621,4 @@ func copyClipboard(value string) error {
 		return nil
 	}
 	return fmt.Errorf("no clipboard command found")
-}
-
-func truncate(value string, width int) string {
-	if width <= 0 {
-		return ""
-	}
-	return ansi.Truncate(singleLine(value), width, "…")
-}
-
-func singleLine(value string) string {
-	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return ' '
-		}
-		return r
-	}, value)
 }

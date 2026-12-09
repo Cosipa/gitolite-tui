@@ -21,20 +21,17 @@ func TestWildcardRuleDoesNotStartRepositoryCommands(t *testing.T) {
 		{name: "log", key: tea.KeyMsg{Type: tea.KeyEnter}},
 		{name: "refresh", key: tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}}},
 		{name: "tig", key: tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'t'}}},
+		{name: "description", key: tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}}},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			model := New(gitolite.Client{}, repositoryStoreForTest())
-			model.repos = []gitolite.Repository{{Name: "CREATOR/..*", Access: "R W", Wildcard: true}}
-			model.filtered = []int{0}
+			model := modelWithRepository("CREATOR/..*", true)
 			model.active = "previous/repository"
-
-			updated, command := model.Update(test.key)
+			got, command := model.update(test.key)
 			if command != nil {
-				t.Fatal("wildcard action returned a command")
+				t.Fatal("wildcard action returned a backend command")
 			}
-			got := updated.(Model)
 			if !strings.Contains(strings.ToLower(got.status), "wildcard") {
 				t.Fatalf("status %q does not explain the wildcard restriction", got.status)
 			}
@@ -78,18 +75,16 @@ func TestTrashRequiresExactRepositoryName(t *testing.T) {
 
 func TestWildcardRuleCannotBeMovedToTrash(t *testing.T) {
 	model := modelWithRepository("CREATOR/..*", true)
-
-	updated, command := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
+	got, command := model.update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
 	if command != nil {
-		t.Fatal("wildcard rule trash returned a command")
+		t.Fatal("wildcard rule trash returned a backend command")
 	}
-	got := updated.(Model)
 	if got.prompt != promptNone || !strings.Contains(strings.ToLower(got.status), "wildcard") {
 		t.Fatalf("wildcard rule trash status = %q, prompt = %v", got.status, got.prompt)
 	}
 }
 
-func TestCreateAndDescriptionPrompts(t *testing.T) {
+func TestCreatePrompt(t *testing.T) {
 	model := modelWithRepository("team/alice/api", false)
 
 	updated, command := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}})
@@ -103,27 +98,6 @@ func TestCreateAndDescriptionPrompts(t *testing.T) {
 		t.Fatal("submitting create prompt did not return a command")
 	}
 
-	model = modelWithRepository("team/alice/api", false)
-	updated, command = model.Update(descriptionMsg{repo: "team/alice/api", description: "old description"})
-	if command != nil {
-		t.Fatal("description response returned a command")
-	}
-	model = updated.(Model)
-	if model.prompt != promptDescription || model.input != "old description" {
-		t.Fatalf("description prompt = %v input %q", model.prompt, model.input)
-	}
-	model.input = "new"
-	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeySpace})
-	model = updated.(Model)
-	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("description")})
-	model = updated.(Model)
-	if model.input != "new description" {
-		t.Fatalf("description input after space = %q", model.input)
-	}
-	_, command = model.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	if command == nil {
-		t.Fatal("submitting description did not return a command")
-	}
 }
 
 func TestTrashViewRestoreConfirmation(t *testing.T) {
@@ -164,7 +138,8 @@ func TestViewResizesWithTerminal(t *testing.T) {
 				if got := len(strings.Split(view, "\n")); got != size.Height {
 					t.Fatalf("view has %d rows, want full height %d", got, size.Height)
 				}
-				if !strings.Contains(view, strings.Repeat("─", size.Width)) {
+				separator := strings.Split(ansi.Strip(view), "\n")[len(model.layout().header)]
+				if ansi.StringWidth(separator) != size.Width || strings.Trim(separator, "─┬") != "" {
 					t.Fatal("separator does not fill terminal width")
 				}
 				if !strings.Contains(selectedViewLine(view), "repo-070") {
@@ -185,7 +160,7 @@ func TestViewResizesWithTerminal(t *testing.T) {
 
 func TestCommitPreviewReservesSpaceAndCanBeHidden(t *testing.T) {
 	model := modelWithManyRepositories(100)
-	model.width, model.height = 120, 48
+	model.width, model.height = 80, 48
 	fullRows := visibleRepositoryRows(model.View())
 	model.active = model.repos[0].Name
 	for i := 0; i < 100; i++ {
@@ -197,7 +172,7 @@ func TestCommitPreviewReservesSpaceAndCanBeHidden(t *testing.T) {
 	if previewRows <= 12 || previewRows >= fullRows || !strings.Contains(view, "commit-000") {
 		t.Fatalf("preview layout: %d repository rows (without preview: %d)", previewRows, fullRows)
 	}
-	if strings.Contains(view, "commit-099") || !strings.Contains(view, "q quit") {
+	if strings.Contains(view, "commit-099") || !strings.HasSuffix(ansi.Strip(view), "\nReady") {
 		t.Fatal("commits overflowed the available space")
 	}
 	updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyDown})
@@ -217,28 +192,36 @@ func TestViewFitsWithPromptsAndLongContent(t *testing.T) {
 			t.Run(fmt.Sprintf("%dx%d/prompt=%d", size.Width, size.Height, prompt), func(t *testing.T) {
 				model := modelWithManyRepositories(100)
 				model.width, model.height = size.Width, size.Height
-				model.repos[0].Name = strings.Repeat("仓库👩‍💻", 40)
+				model.repos[0].Name = strings.Repeat("café👩‍💻", 40)
 				model.repos[0].Wildcard = true
+				model.applyFilter()
 				model.client.Host = strings.Repeat("host", 40)
-				model.prompt, model.input, model.target = prompt, strings.Repeat("描述", 40), model.repos[0].Name
-				model.query, model.search = strings.Repeat("搜索", 40), true
+				model.prompt, model.input, model.target = prompt, strings.Repeat("naïve", 40), model.repos[0].Name
+				if prompt == promptDescription {
+					model.inputCursor = len(model.input)
+				}
+				model.query, model.search = strings.Repeat("café", 40), true
 				model.active = model.repos[0].Name
-				model.commits = []repository.Commit{{Hash: "abc123", Subject: strings.Repeat("提交", 80)}}
+				model.commits = []repository.Commit{{Hash: "abc123", Subject: strings.Repeat("fixé", 80)}}
 				model.err = errors.New("operation failed\nwith more details\r\nand\ttabs")
 				model.showTrash = prompt == promptRestore
 				view := model.View()
 				assertViewFits(t, view, size.Width, size.Height)
-				if !strings.Contains(view, "Error: operation failed") || !strings.Contains(view, "q quit") {
-					t.Fatalf("status or help missing:\n%s", view)
+				view = ansi.Strip(view)
+				if !strings.Contains(view, "Error: operation failed") {
+					t.Fatalf("error status missing:\n%s", view)
 				}
-				if prompt != promptNone && !strings.Contains(view, "esc cancel") {
+				if prompt != promptNone && prompt != promptDescription && !strings.Contains(view, "esc cancel") {
 					t.Fatal("prompt controls are not visible")
 				}
-				if prompt != promptRestore && !strings.HasSuffix(strings.Split(view, "\n")[1], "█") {
-					t.Fatal("search cursor is not visible at the end of long input")
+				if prompt != promptRestore {
+					filter := strings.Split(view, "\n")[len(model.layout().header)-1]
+					if !strings.HasSuffix(filter, "█") {
+						t.Fatal("search cursor is not visible at the end of long input")
+					}
 				}
 				if prompt == promptCreate || prompt == promptDescription || prompt == promptTrash {
-					if !strings.Contains(view, "描述█") {
+					if !strings.Contains(view, "naïve█") {
 						t.Fatal("prompt does not show the end of long input")
 					}
 				}
@@ -309,7 +292,7 @@ func TestTruncateUsesTerminalCellWidth(t *testing.T) {
 		width int
 		want  string
 	}{
-		{"仓库列表", 5, "仓库…"},
+		{"🚀🌍🌟✨", 5, "🚀🌍…"},
 		{"👩‍💻abc", 3, "👩‍💻…"},
 		{"e\u0301abc", 3, "e\u0301a…"},
 		{"abc", 1, "…"},
@@ -326,7 +309,7 @@ func modelWithManyRepositories(count int) Model {
 	model := New(gitolite.Client{User: "git", Host: "example.test"}, repositoryStoreForTest())
 	model.loading, model.status = false, "Ready"
 	for i := 0; i < count; i++ {
-		name := fmt.Sprintf("team/repo-%03d", i)
+		name := fmt.Sprintf("repo-%03d", i)
 		model.repos = append(model.repos, gitolite.Repository{Name: name, Access: "R W"})
 		model.trash = append(model.trash, name+"/2026-08-28_10:20:30")
 	}
@@ -349,8 +332,9 @@ func assertViewFits(t *testing.T, view string, width, height int) {
 
 func visibleRepositoryRows(view string) int {
 	count := 0
-	for _, line := range strings.Split(view, "\n") {
-		if (strings.HasPrefix(line, "  ") || strings.HasPrefix(line, "> ")) && strings.Contains(line, "team/repo-") {
+	for _, line := range strings.Split(ansi.Strip(view), "\n") {
+		line = strings.TrimPrefix(line, listInset)
+		if strings.HasPrefix(line, "  repo-") || strings.HasPrefix(line, "› repo-") {
 			count++
 		}
 	}
@@ -358,9 +342,9 @@ func visibleRepositoryRows(view string) int {
 }
 
 func selectedViewLine(view string) string {
-	for _, line := range strings.Split(view, "\n") {
-		if strings.HasPrefix(line, "> ") {
-			return line
+	for _, line := range strings.Split(ansi.Strip(view), "\n") {
+		if content, ok := strings.CutPrefix(line, listInset); ok && strings.HasPrefix(content, "› ") {
+			return content
 		}
 	}
 	return ""
@@ -370,7 +354,8 @@ func modelWithRepository(name string, wildcard bool) Model {
 	model := New(gitolite.Client{}, repositoryStoreForTest())
 	model.loading = false
 	model.repos = []gitolite.Repository{{Name: name, Access: "R W", Wildcard: wildcard}}
-	model.filtered = []int{0}
+	model.applyFilter()
+	model.cursor = len(model.repoRows) - 1
 	return model
 }
 

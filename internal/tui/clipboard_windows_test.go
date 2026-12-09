@@ -15,7 +15,7 @@ func TestWindowsClipboardText(t *testing.T) {
 	const capture = `function Set-Clipboard { param([string]$Value) [Console]::Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($Value))) }; `
 	for _, value := range []string{
 		"git@example.com:team/repo.git",
-		"ssh://git@example.com/团队/项目🚀.git",
+		"ssh://git@example.com/café/project🚀.git",
 		"git@example.com:repo'$(throw 'must not execute');.git",
 	} {
 		t.Run(value, func(t *testing.T) {
