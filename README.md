@@ -1,106 +1,171 @@
 # gitolite-tui
 
-[简体中文](README.zh-CN.md)
+Browse, search, and manage Gitolite repositories from your terminal. Built with
+Go and [Bubble Tea](https://github.com/charmbracelet/bubbletea), with both an
+interactive TUI and script-friendly commands.
 
-`gitolite-tui` is a Gitolite repository browser built with Go and Bubble Tea.
-It discovers repositories available to the current SSH user by running
-`ssh git@HOST info`, maintains shallow bare clones in the XDG cache directory,
-and provides both an interactive terminal UI and script-friendly commands.
+Based on [gucheen/gitolite-tui](https://github.com/gucheen/gitolite-tui), with
+substantial changes to the interface and the implementation.
+
+![](https://private-user-images.githubusercontent.com/219423800/735457743-7aeddb2c-ef10-4fad-ae93-9a4f5eae36eb.png?jwt=eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJpc3MiOiJnaXRodWIuY29tIiwiYXVkIjoicmF3LmdpdGh1YnVzZXJjb250ZW50LmNvbSIsImtleSI6ImtleTUiLCJleHAiOjE3OTY4MjAxNjgsIm5iZiI6MTc5NjgxOTg2OCwicGF0aCI6Ii8yMTk0MjM4MDAvNzM1NDU3NzQzLTdhZWRkYjJjLWVmMTAtNGZhZC1hZTkzLTlhNGY1ZWFlMzZlYi5wbmc_WC1BbXotQWxnb3JpdGhtPUFXUzQtSE1BQy1TSEEyNTYmWC1BbXotQ3JlZGVudGlhbD1BS0lBVkNPRFlMU0E1M1BRSzRaQSUyRjIwMjYxMjA5JTJGdXMtZWFzdC0xJTJGczMlMkZhd3M0X3JlcXVlc3QmWC1BbXotRGF0ZT0yMDI2MTIwOVQxMjM3NDhaJlgtQW16LUV4cGlyZXM9MzAwJlgtQW16LVNpZ25hdHVyZT05NTg5OWQ5MTkwNjJmZmFhOWQzN2M5MDUyYzA1MTg3N2VmYzZjZGVlM2U0MzZjNzhhZTc1OTQyOTZmOWU5MmI3JlgtQW16LVNpZ25lZEhlYWRlcnM9aG9zdCZyZXNwb25zZS1jb250ZW50LXR5cGU9aW1hZ2UlMkZwbmcifQ.kBJQhYxKiaTodWoUG10go4Y3VzJ11mNYV0SLxq5HFME)
+
+## Why this fork?
+
+This fork focuses on repository organization, explicit control over previews,
+and a reworked TUI implementation:
+
+- **Folder-first browsing:** navigate slash-delimited repository names as a
+  tree.
+- **Reworked interaction:** revised search, keyboard navigation, scrolling,
+  help, and commit previews.
+- **Restructured internals:** split the TUI into focused components and expand
+  regression tests for navigation, rendering, and descriptions.
+- **Improved UI look:** this is subjective of course, screenshot above.
+- **Packaging and tools:** Nix flake packaging and `serie` history browsing,
+  alongside `tig`.
 
 ## Features
 
-- Browse and search accessible Gitolite repositories.
-- Automatically fit the terminal size, showing more repositories in taller windows.
-- Display wildcard repository rules without attempting to load logs or open
-  them with `tig`.
-- View the SSH clone URL for each repository.
-- Cache shallow bare clones and inspect recent commits.
-- Copy clone URLs, clone repositories locally, refresh cached data, and open
-  repositories with `tig`.
-- Use the same functionality through non-interactive commands.
-- Execute `ssh` and `git` directly with argument arrays, without shell command
-  construction.
+- Browse accessible repositories in a searchable folder tree.
+- Preview recent commits and show or edit repository descriptions on demand.
+- Copy SSH clone URLs or clone repositories into your working directory.
+- Open cached repositories in `tig` or `serie`.
+- Create repositories allowed by Gitolite wildcard rules, move repositories to
+  trash, and restore them.
+- Use the same repository operations from the command line.
 
-## Installation and configuration
+The layout adapts to your terminal: wide terminals show a side-by-side commit
+preview; narrow terminals show it below the list.
+
+## Requirements
+
+- `git` and `ssh` on your `PATH`.
+- SSH access to a Gitolite server. For example, this should list your
+  repositories:
+
+  ```sh
+  ssh git@git.example.com info
+  ```
+
+Optional tools:
+
+- [`tig`](https://github.com/jonas/tig) or
+  [`serie`](https://github.com/lusingander/serie) for external history browsing.
+- A clipboard helper for copying clone URLs: `wl-copy`, `xclip`, or `xsel` on
+  Linux; `pbcopy` on macOS; PowerShell on Windows.
+
+## Installation
+
+### Go
+
+With Go 1.24 or newer, install from GitHub:
+
+```sh
+go install github.com/Cosipa/gitolite-tui@latest
+```
+
+Or install from a local checkout:
 
 ```sh
 go install .
-gitolite-tui --host git.example.com list
 ```
 
-The first use of `--host`, and optionally `--user`, saves the settings to:
+Make sure your Go binary directory (`$(go env GOPATH)/bin` by default) is on
+`PATH`.
 
-```text
-$XDG_CONFIG_HOME/gitolite-tui/config.json
+### Nix
+
+The flake supports x86-64 and AArch64 Linux and bundles `git`, `ssh`, `tig`, and
+`serie`. Add it to your existing flake's inputs:
+
+```nix
+inputs.gitolite-tui = {
+  url = "github:Cosipa/gitolite-tui";
+  inputs.nixpkgs.follows = "nixpkgs";
+};
 ```
 
-If `XDG_CONFIG_HOME` is not set, the platform's standard user configuration
-directory is used. `GITOLITE_HOST` and `GITOLITE_USER` can temporarily override
-the saved values.
+If you pass your flake inputs then you can use its package output in your NixOS
+configuration, if you use home manager it works similarly:
 
-The SSH user defaults to `git`:
+```nix
+environment.systemPackages = with pkgs; [
+  inputs.gitolite-tui.packages.${pkgs.stdenv.hostPlatform.system}.gitolite-tui
+];
+
+home.packages = with pkgs; [
+  inputs.gitolite-tui.packages.${pkgs.stdenv.hostPlatform.system}.gitolite-tui
+];
+```
+
+Or run without installing to try it out:
 
 ```sh
-gitolite-tui --host git.example.com --user git list
+nix run github:Cosipa/gitolite-tui -- --host git.example.com
 ```
 
-## Commands
+From a local checkout, use `nix run . -- --host git.example.com` to run. To
+build only, use `nix build .`; the executable will be available at
+`result/bin/gitolite-tui`. These commands require flakes to be enabled.
 
-```text
-gitolite-tui list
-gitolite-tui url <repo>
-gitolite-tui log <repo>
-gitolite-tui clone <repo> [directory]
-gitolite-tui create <repo>
-gitolite-tui desc <repo> [description]
-gitolite-tui trash <repo>
-gitolite-tui trash-list
-gitolite-tui restore <trash-id>
-gitolite-tui tui
+## Quick start
+
+Configure your host and open the TUI:
+
+```sh
+gitolite-tui --host git.example.com
 ```
 
-Running `gitolite-tui` without a command also starts the TUI.
+The SSH user defaults to `git`. Use `--user USER` if your server uses another
+account. Host and user flags must appear before the command.
 
-## TUI key bindings
+Settings supplied with `--host` or `--user` are saved in
+`~/.config/gitolite-tui/config.json`, so subsequent launches only need:
 
-| Key | Action |
-| --- | --- |
-| `/` | Edit the repository search query |
-| `Up` / `Down`, `j` / `k` | Select a repository |
-| `Page Up` / `Page Down` | Move by one visible page (also in trash) |
-| `Home` / `End` | Jump to the first / last repository (also in trash) |
-| `Enter` | Cache the selected repository and show recent commits |
-| `Esc` | Hide the commit preview and expand the repository list |
-| `n` | Create a wildcard repository |
-| `e` | Edit the selected repository description |
-| `d` | Move the selected repository to trash |
-| `T` | Open the trash and restore repositories |
-| `c` | Copy the clone URL |
-| `l` | Clone the repository into the current directory |
-| `r` | Refresh the selected cached repository |
-| `R` | Reload the repository list from Gitolite |
-| `t` | Open the cached repository with `tig` |
-| `q` | Quit |
-
-The layout updates when the terminal is resized. The repository list uses the
-available height, sharing space with recent commits only while their repository
-is selected. Long lines are truncated to the terminal width.
-
-The create, description, and trash features require the corresponding `create`,
-`desc`, and `D` remote commands to be enabled in the Gitolite server's
-`.gitolite.rc`. Deletion only uses recoverable `D trash`; the application never
-runs permanent `D rm` deletion.
-
-## Cache
-
-Repository caches are stored under:
-
-```text
-$XDG_CACHE_HOME/gitolite-tui/repos
+```sh
+gitolite-tui
 ```
 
-If `XDG_CACHE_HOME` is not set, the platform's standard user cache directory is
-used. Each repository is stored as a shallow bare clone.
+If you want to override the saved settings without saving them, you may set
+`GITOLITE_HOST` and `GITOLITE_USER`.
+
+Press `?` for shortcuts.
+
+Use `gitolite-tui --help` for usage or `gitolite-tui --version` for the version.
+
+## Gitolite server setup
+
+Browsing requires the standard `info` command and repository read access.
+Creation, descriptions, and trash management additionally require the
+corresponding `create`, `desc`, and `D` commands to be enabled in the server's
+`.gitolite.rc`, along with the relevant repository permissions. Creating a
+repository requires a matching wildcard rule that allows you to create it.
+
+Deletion uses recoverable `D trash` only; the application never runs permanent
+`D rm` deletion.
+
+The description editor accepts Unicode, but stock Gitolite rejects non-ASCII
+characters in SSH commands, including descriptions. Use ASCII descriptions
+unless your server has been configured to accept otherwise.
+
+## Configuration and cache
+
+On Linux, settings and cached repositories are stored at:
+
+| Data                | Location                             |
+| ------------------- | ------------------------------------ |
+| Settings            | `~/.config/gitolite-tui/config.json` |
+| Cached repositories | `~/.cache/gitolite-tui/repos`        |
+
+Configuration precedence is command-line flags > environment variables.
+
+> Use `GITOLITE_HOST` and `GITOLITE_USER` to override saved settings without
+> changing them; supplying `--host` or `--user` saves the effective
+> configuration.
+
+Repository caches are shallow bare clones with a depth of 100 commits, separate
+from repositories cloned into your working directory. The default log preview
+limit is 30 commits; set `log_limit` in `config.json` to change it.
 
 ## Development
 
@@ -109,3 +174,8 @@ go test ./...
 go vet ./...
 go build ./...
 ```
+
+## License
+
+[MIT](LICENSE). Original project by Cheng Gu; upstream copyright and license
+notices are preserved.
