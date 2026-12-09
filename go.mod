@@ -1,4 +1,4 @@
-module github.com/gucheng01/gitolite-tui
+module github.com/Cosipa/gitolite-tui
 
 go 1.24.0
 

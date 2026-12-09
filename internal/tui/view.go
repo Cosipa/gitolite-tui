@@ -8,7 +8,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/gucheng01/gitolite-tui/internal/repository"
+	"github.com/Cosipa/gitolite-tui/internal/repository"
 )
 
 const (

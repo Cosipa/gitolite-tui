@@ -13,10 +13,10 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/gucheng01/gitolite-tui/internal/config"
-	"github.com/gucheng01/gitolite-tui/internal/gitolite"
-	"github.com/gucheng01/gitolite-tui/internal/repository"
-	appui "github.com/gucheng01/gitolite-tui/internal/tui"
+	"github.com/Cosipa/gitolite-tui/internal/config"
+	"github.com/Cosipa/gitolite-tui/internal/gitolite"
+	"github.com/Cosipa/gitolite-tui/internal/repository"
+	appui "github.com/Cosipa/gitolite-tui/internal/tui"
 )
 
 const version = "0.1.0"

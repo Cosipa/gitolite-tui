@@ -12,8 +12,8 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/gucheng01/gitolite-tui/internal/gitolite"
-	"github.com/gucheng01/gitolite-tui/internal/repository"
+	"github.com/Cosipa/gitolite-tui/internal/gitolite"
+	"github.com/Cosipa/gitolite-tui/internal/repository"
 )
 
 type Model struct {

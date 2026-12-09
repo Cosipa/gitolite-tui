@@ -8,7 +8,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/gucheng01/gitolite-tui/internal/gitolite"
+	"github.com/Cosipa/gitolite-tui/internal/gitolite"
 )
 
 func TestRepositoryTreeGroupsPathsAndFocusesFolders(t *testing.T) {
