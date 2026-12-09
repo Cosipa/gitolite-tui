@@ -2,7 +2,11 @@ package gitolite
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"reflect"
+	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -92,6 +96,32 @@ func TestParseTrashList(t *testing.T) {
 	}
 	if got := ParseTrashList(input); !reflect.DeepEqual(got, wanted) {
 		t.Fatalf("ParseTrashList() = %#v, want %#v", got, wanted)
+	}
+}
+
+func TestSetDescriptionSendsEveryWord(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a POSIX shell stub for ssh")
+	}
+	dir := t.TempDir()
+	argsFile := filepath.Join(dir, "args")
+	stub := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$GITOLITE_TEST_SSH_ARGS\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "ssh"), []byte(stub), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("GITOLITE_TEST_SSH_ARGS", argsFile)
+	client := Client{User: "git", Host: "example.test"}
+	if err := client.SetDescription(t.Context(), "mirror/tools", "  Mirror of\tupstream\r\n tools "); err != nil {
+		t.Fatal(err)
+	}
+	output, err := os.ReadFile(argsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"git@example.test", "desc", "mirror/tools", "Mirror", "of", "upstream", "tools"}
+	if got := strings.Split(strings.TrimSuffix(string(output), "\n"), "\n"); !reflect.DeepEqual(got, want) {
+		t.Fatalf("ssh args = %q, want %q", output, want)
 	}
 }
 

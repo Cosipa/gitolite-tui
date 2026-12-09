@@ -34,6 +34,9 @@ func (c Client) command(ctx context.Context, args ...string) (string, error) {
 	if err := cmd.Run(); err != nil {
 		action := "ssh " + c.target() + " " + strings.Join(args, " ")
 		message := strings.TrimSpace(stderr.String())
+		if len(args) >= 3 && args[0] == "desc" && strings.HasPrefix(message, "FATAL: suspicious characters loitering about ") {
+			return "", fmt.Errorf("Gitolite rejected the description characters: %w", err)
+		}
 		if message != "" {
 			return "", fmt.Errorf("%s: %w: %s", action, err, message)
 		}
@@ -68,10 +71,13 @@ func (c Client) Description(ctx context.Context, repo string) (string, error) {
 }
 
 func (c Client) SetDescription(ctx context.Context, repo, description string) error {
-	if strings.TrimSpace(description) == "" {
+	// Gitolite splits the SSH command on whitespace and rejoins description words.
+	// Send those words directly instead of shell-quoting the whole description.
+	words := strings.Fields(description)
+	if len(words) == 0 {
 		return errors.New("description cannot be empty")
 	}
-	_, err := c.command(ctx, "desc", repo, description)
+	_, err := c.command(ctx, append([]string{"desc", repo}, words...)...)
 	return err
 }
 
@@ -107,7 +113,7 @@ var fallbackInfoLine = regexp.MustCompile(`^\s*((?:R|W|C|\+|-)(?:[A-Za-z0-9_+.-]
 // greeting, blank and diagnostic lines are ignored.
 func ParseInfo(output string) ([]Repository, error) {
 	byName := make(map[string]Repository)
-	for _, raw := range strings.Split(strings.ReplaceAll(output, "\r\n", "\n"), "\n") {
+	for raw := range strings.SplitSeq(strings.ReplaceAll(output, "\r\n", "\n"), "\n") {
 		line := strings.TrimSpace(raw)
 		if line == "" {
 			continue
@@ -161,7 +167,7 @@ func validAccess(access string) bool {
 
 func ParseTrashList(output string) []string {
 	var entries []string
-	for _, raw := range strings.Split(strings.ReplaceAll(output, "\r\n", "\n"), "\n") {
+	for raw := range strings.SplitSeq(strings.ReplaceAll(output, "\r\n", "\n"), "\n") {
 		if entry := strings.TrimSpace(raw); entry != "" {
 			entries = append(entries, entry)
 		}
