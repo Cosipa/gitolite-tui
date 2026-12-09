@@ -7,7 +7,7 @@ interactive TUI and script-friendly commands.
 Based on [gucheen/gitolite-tui](https://github.com/gucheen/gitolite-tui), with
 substantial changes to the interface and the implementation.
 
-![](https://private-user-images.githubusercontent.com/219423800/735457743-7aeddb2c-ef10-4fad-ae93-9a4f5eae36eb.png?jwt=eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJpc3MiOiJnaXRodWIuY29tIiwiYXVkIjoicmF3LmdpdGh1YnVzZXJjb250ZW50LmNvbSIsImtleSI6ImtleTUiLCJleHAiOjE3OTY4MjAxNjgsIm5iZiI6MTc5NjgxOTg2OCwicGF0aCI6Ii8yMTk0MjM4MDAvNzM1NDU3NzQzLTdhZWRkYjJjLWVmMTAtNGZhZC1hZTkzLTlhNGY1ZWFlMzZlYi5wbmc_WC1BbXotQWxnb3JpdGhtPUFXUzQtSE1BQy1TSEEyNTYmWC1BbXotQ3JlZGVudGlhbD1BS0lBVkNPRFlMU0E1M1BRSzRaQSUyRjIwMjYxMjA5JTJGdXMtZWFzdC0xJTJGczMlMkZhd3M0X3JlcXVlc3QmWC1BbXotRGF0ZT0yMDI2MTIwOVQxMjM3NDhaJlgtQW16LUV4cGlyZXM9MzAwJlgtQW16LVNpZ25hdHVyZT05NTg5OWQ5MTkwNjJmZmFhOWQzN2M5MDUyYzA1MTg3N2VmYzZjZGVlM2U0MzZjNzhhZTc1OTQyOTZmOWU5MmI3JlgtQW16LVNpZ25lZEhlYWRlcnM9aG9zdCZyZXNwb25zZS1jb250ZW50LXR5cGU9aW1hZ2UlMkZwbmcifQ.kBJQhYxKiaTodWoUG10go4Y3VzJ11mNYV0SLxq5HFME)
+<img width="1178" height="785" alt="2026-12-10_18-12-1796924497" src="https://github.com/user-attachments/assets/8724a394-b36b-4ded-ab69-c0e75798d137" />
 
 ## Why this fork?
 
@@ -147,6 +147,9 @@ Deletion uses recoverable `D trash` only; the application never runs permanent
 The description editor accepts Unicode, but stock Gitolite rejects non-ASCII
 characters in SSH commands, including descriptions. Use ASCII descriptions
 unless your server has been configured to accept otherwise.
+
+Here's my gitolite setup post on my blog, if you are interested:
+[Setup Gitolite and Store your Projects at Home](https://cosipa.dev/posts/setup-gitolite-store-projects-at-home/)
 
 ## Configuration and cache
 
