@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-func TestEnsureWithMissingRemoteDefaultBranch(t *testing.T) {
+func TestSyncWithMissingRemoteDefaultBranch(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is not installed")
 	}
@@ -29,9 +29,13 @@ func TestEnsureWithMissingRemoteDefaultBranch(t *testing.T) {
 	work := filepath.Join(dir, "work")
 	git(t, "init", "--bare", "--initial-branch=missing", remote)
 	git(t, "init", "--initial-branch=main", work)
-	git(t, "-C", work, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
-		"commit", "--allow-empty", "-m", "first commit")
-	git(t, "-C", work, "push", remote, "main")
+	commitAndPush := func(t *testing.T, subject string) {
+		t.Helper()
+		git(t, "-C", work, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+			"commit", "--allow-empty", "-m", subject)
+		git(t, "-C", work, "push", remote, "main")
+	}
+	commitAndPush(t, "first commit")
 
 	// Use a file URL so git honors --depth instead of optimizing a local clone.
 	path := filepath.ToSlash(remote)
@@ -50,7 +54,7 @@ func TestEnsureWithMissingRemoteDefaultBranch(t *testing.T) {
 					t.Fatalf("legacy clone: want no commits, got %v, %v", commits, err)
 				}
 			}
-			if err := store.Ensure(t.Context(), repo, cloneURL); err != nil {
+			if err := store.Sync(t.Context(), repo, cloneURL); err != nil {
 				t.Fatal(err)
 			}
 			commits, err := store.Log(t.Context(), repo)
@@ -62,6 +66,22 @@ func TestEnsureWithMissingRemoteDefaultBranch(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("existing populated cache picks up new push", func(t *testing.T) {
+		store := Store{Root: t.TempDir(), Depth: 1}
+		const repo = "team/project"
+		if err := store.Sync(t.Context(), repo, cloneURL); err != nil {
+			t.Fatal(err)
+		}
+		commitAndPush(t, "second commit")
+		if err := store.Sync(t.Context(), repo, cloneURL); err != nil {
+			t.Fatal(err)
+		}
+		commits, err := store.Log(t.Context(), repo)
+		if err != nil || len(commits) != 1 || commits[0].Subject != "second commit" {
+			t.Fatalf("after sync: want only the new tip, got %+v, %v", commits, err)
+		}
+	})
 }
 
 func TestBrowserCommandUsesCachedRepository(t *testing.T) {

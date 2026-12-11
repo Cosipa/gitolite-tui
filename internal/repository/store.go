@@ -45,22 +45,10 @@ func (s Store) Exists(repo string) bool {
 	return err == nil && !info.IsDir()
 }
 
-func (s Store) Ensure(ctx context.Context, repo, cloneURL string) error {
+// Sync clones the repository on first use and fetches into the cache thereafter.
+func (s Store) Sync(ctx context.Context, repo, cloneURL string) error {
 	if s.Exists(repo) {
-		// Older shallow clones can have no refs if the remote HEAD is invalid.
-		refs := exec.CommandContext(ctx, "git", "--git-dir", s.Path(repo), "for-each-ref", "--count=1", "--format=%(refname)")
-		output, err := refs.Output()
-		if err != nil {
-			var exitErr *exec.ExitError
-			if errors.As(err, &exitErr) {
-				return commandError("git inspect cache refs", err, exitErr.Stderr)
-			}
-			return fmt.Errorf("git inspect cache refs: %w", err)
-		}
-		if len(bytes.TrimSpace(output)) == 0 {
-			return s.Refresh(ctx, repo)
-		}
-		return nil
+		return s.fetch(ctx, repo)
 	}
 	if err := os.MkdirAll(s.Root, 0o700); err != nil {
 		return fmt.Errorf("create cache directory: %w", err)
@@ -85,10 +73,7 @@ func (s Store) Ensure(ctx context.Context, repo, cloneURL string) error {
 	return nil
 }
 
-func (s Store) Refresh(ctx context.Context, repo string) error {
-	if !s.Exists(repo) {
-		return errors.New("repository is not cached")
-	}
+func (s Store) fetch(ctx context.Context, repo string) error {
 	depth := s.Depth
 	if depth <= 0 {
 		depth = 100

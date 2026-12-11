@@ -114,7 +114,7 @@ func run(args []string) error {
 		if gitolite.IsWildcard(repo) {
 			return fmt.Errorf("%q is a wildcard repository rule; logs are only available for concrete repositories", repo)
 		}
-		if err := store.Ensure(ctx, repo, client.CloneURL(repo)); err != nil {
+		if err := store.Sync(ctx, repo, client.CloneURL(repo)); err != nil {
 			return err
 		}
 		commits, err := store.Log(ctx, repo)

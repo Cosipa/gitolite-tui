@@ -184,22 +184,16 @@ func (m *Model) closeLogPreview() {
 	m.active, m.commits, m.pendingLog = "", nil, ""
 }
 
-func (m Model) requestLog(repo string, refresh bool) (Model, tea.Cmd) {
+func (m Model) requestLog(repo string) (Model, tea.Cmd) {
 	m.logRequest++
 	m.pendingLog = repo
 	return m, func() tea.Msg {
 		ctx := context.Background()
-		status := "Loaded repository history"
-		if refresh && m.store.Exists(repo) {
-			if err := m.store.Refresh(ctx, repo); err != nil {
-				return logMsg{request: m.logRequest, repo: repo, err: err}
-			}
-			status = "Refreshed repository history"
-		} else if err := m.store.Ensure(ctx, repo, m.client.CloneURL(repo)); err != nil {
+		if err := m.store.Sync(ctx, repo, m.client.CloneURL(repo)); err != nil {
 			return logMsg{request: m.logRequest, repo: repo, err: err}
 		}
 		commits, err := m.store.Log(ctx, repo)
-		return logMsg{request: m.logRequest, repo: repo, commits: commits, err: err, status: status}
+		return logMsg{request: m.logRequest, repo: repo, commits: commits, err: err, status: "Loaded repository history"}
 	}
 }
 
@@ -565,8 +559,8 @@ func (m Model) update(message tea.Msg) (Model, tea.Cmd) {
 			} else {
 				m.closeLogPreview()
 			}
-		case "enter":
-			if m.toggleFolder() {
+		case "enter", "r":
+			if key == "enter" && m.toggleFolder() {
 				break
 			}
 			if repo, ok := m.selected(); ok {
@@ -575,18 +569,8 @@ func (m Model) update(message tea.Msg) (Model, tea.Cmd) {
 					m.status = "Wildcard repository rules do not have commit logs"
 					break
 				}
-				m.err, m.status = nil, "Caching and loading "+repo.Name+"…"
-				return m.requestLog(repo.Name, false)
-			}
-		case "r":
-			if repo, ok := m.selected(); ok {
-				if repo.Wildcard {
-					m.err, m.active, m.commits = nil, "", nil
-					m.status = "Wildcard repository rules cannot be refreshed"
-					break
-				}
-				m.err, m.status = nil, "Refreshing "+repo.Name+"…"
-				return m.requestLog(repo.Name, true)
+				m.err, m.status = nil, "Syncing history for "+repo.Name+"…"
+				return m.requestLog(repo.Name)
 			}
 		case "R":
 			m.description = descriptionPreview{request: m.description.request + 1}

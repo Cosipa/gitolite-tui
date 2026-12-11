@@ -167,8 +167,11 @@ Configuration precedence is command-line flags > environment variables.
 > configuration.
 
 Repository caches are shallow bare clones with a depth of 100 commits, separate
-from repositories cloned into your working directory. The default log preview
-limit is 30 commits; set `log_limit` in `config.json` to change it.
+from repositories cloned into your working directory. Opening the commit preview
+with `Enter` clones the selected repository on first use and fetches new commits
+on later opens. Press `r` to update an open preview; moving through the list
+does not fetch history. The default log preview limit is 30 commits; set
+`log_limit` in `config.json` to change it.
 
 ## Development
 
